@@ -142,6 +142,11 @@ class TunnelTransport:
         ca_file: Optional[str] = None,
         connect_timeout: float = 10.0,
         rpc_timeout: float = 10.0,
+        ping_interval_sec: float = 20.0,
+        pong_timeout_sec: float = 45.0,
+        auto_reconnect: bool = True,
+        reconnect_min_sec: float = 1.0,
+        reconnect_max_sec: float = 15.0,
         auto_connect: bool = True,
         ssl_context: Optional[ssl.SSLContext] = None,
     ):
@@ -151,6 +156,11 @@ class TunnelTransport:
         self.ca_file = ca_file
         self.connect_timeout = max(2.0, float(connect_timeout))
         self.rpc_timeout = max(2.0, float(rpc_timeout))
+        self.ping_interval_sec = max(1.0, float(ping_interval_sec))
+        self.pong_timeout_sec = max(self.ping_interval_sec + 5.0, float(pong_timeout_sec))
+        self.auto_reconnect = bool(auto_reconnect)
+        self.reconnect_min_sec = max(0.1, float(reconnect_min_sec))
+        self.reconnect_max_sec = max(self.reconnect_min_sec, float(reconnect_max_sec))
         self._custom_ssl = ssl_context
 
         if not self.gateway_url.startswith(("ws://", "wss://")):
@@ -167,6 +177,11 @@ class TunnelTransport:
         self._inbound_events: Deque[Tuple[str, Dict[str, Any]]] = collections.deque(maxlen=4096)
         self._closed = threading.Event()
         self._reader_thread: Optional[threading.Thread] = None
+        self._keepalive_thread: Optional[threading.Thread] = None
+        now = time.monotonic()
+        self._last_rx_at = now
+        self._last_ping_at = now
+        self.reconnect_count = 0
 
         if auto_connect:
             self.connect()
@@ -260,9 +275,56 @@ class TunnelTransport:
         return sock
 
     def connect(self) -> None:
-        self._sock = self._open_direct_socket()
+        sock = self._open_direct_socket()
+        now = time.monotonic()
+        with self._send_lock:
+            self._sock = sock
+            self._last_rx_at = now
+            self._last_ping_at = now
         self._reader_thread = threading.Thread(target=self._reader_loop, name="tunnel-ws-reader", daemon=True)
         self._reader_thread.start()
+        self._keepalive_thread = threading.Thread(target=self._keepalive_loop, name="tunnel-ws-keepalive", daemon=True)
+        self._keepalive_thread.start()
+
+    def _drop_socket(self, target: Optional[socket.socket] = None) -> None:
+        with self._send_lock:
+            sock = self._sock
+            if sock is None:
+                return
+            if target is not None and sock is not target:
+                return
+            self._sock = None
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except Exception:
+            pass
+        try:
+            sock.close()
+        except Exception:
+            pass
+
+    def _keepalive_loop(self) -> None:
+        step = min(5.0, max(0.2, self.ping_interval_sec / 2.0))
+        while not self._closed.wait(timeout=step):
+            now = time.monotonic()
+            with self._send_lock:
+                sock = self._sock
+                last_rx = self._last_rx_at
+                last_ping = self._last_ping_at
+            if sock is None:
+                continue
+            if now - last_rx >= self.pong_timeout_sec:
+                self._drop_socket(sock)
+                continue
+            if now - last_ping >= self.ping_interval_sec:
+                try:
+                    frame = encode_ws_frame(b"hb", opcode=0x9, mask=True)
+                    with self._send_lock:
+                        if self._sock is sock:
+                            sock.sendall(frame)
+                            self._last_ping_at = now
+                except Exception:
+                    self._drop_socket(sock)
 
     def _send_json(self, obj: Dict[str, Any]) -> None:
         raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -272,57 +334,99 @@ class TunnelTransport:
                 raise ConnectionError("tunnel_not_connected")
             self._sock.sendall(frame)
 
-    def _reader_loop(self) -> None:
-        while not self._closed.is_set():
-            sock = self._sock
-            if sock is None:
-                break
-            try:
-                opcode, data = read_ws_frame(sock)
-            except Exception:
-                break
-
-            if opcode == 0x8:  # Close
-                break
-            if opcode == 0x9:  # Ping -> Pong
-                try:
-                    with self._send_lock:
-                        if self._sock is not None:
-                            self._sock.sendall(encode_ws_frame(data, opcode=0xA, mask=True))
-                except Exception:
-                    break
-                continue
-            if opcode != 0x1:
-                continue
-
-            try:
-                msg = json.loads(data.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                continue
-            if not isinstance(msg, dict):
-                continue
-
-            # JSON-RPC 2.0 response to an outbound request
-            if "id" in msg and ("result" in msg or "error" in msg):
-                req_id = msg.get("id")
-                with self._rpc_lock:
-                    waiter = self._pending_rpcs.get(req_id) if isinstance(req_id, int) else None
-                if waiter is not None:
-                    waiter.put(msg)
-                continue
-
-            # Server-pushed notification (`method` + `params`)
-            method = str(msg.get("method") or "")
-            params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
-            if method:
-                with self._event_Cond:
-                    self._inbound_events.append((method, params))
-                    self._event_Cond.notify_all()
-
-        # Wake any waiting RPCs on disconnect
+    def _fail_pending_rpcs(self) -> None:
         with self._rpc_lock:
             for q in self._pending_rpcs.values():
-                q.put({"error": {"code": -32000, "message": "SESSION_UNAVAILABLE"}})
+                try:
+                    q.put_nowait({"error": {"code": -32000, "message": "SESSION_UNAVAILABLE"}})
+                except queue.Full:
+                    pass
+
+    def _emit_internal_status(self, status: str) -> None:
+        with self._event_Cond:
+            self._inbound_events.append(("channel.status", {"status": status}))
+            self._event_Cond.notify_all()
+
+    def _reader_loop(self) -> None:
+        backoff = self.reconnect_min_sec
+        while not self._closed.is_set():
+            sock = self._sock
+            if sock is not None:
+                while not self._closed.is_set():
+                    try:
+                        opcode, data = read_ws_frame(sock)
+                    except Exception:
+                        break
+
+                    self._last_rx_at = time.monotonic()
+                    if opcode == 0x8:  # Close
+                        break
+                    if opcode == 0x9:  # Ping -> Pong
+                        try:
+                            with self._send_lock:
+                                if self._sock is sock:
+                                    sock.sendall(encode_ws_frame(data, opcode=0xA, mask=True))
+                        except Exception:
+                            break
+                        continue
+                    if opcode == 0xA:  # Pong
+                        continue
+                    if opcode != 0x1:
+                        continue
+
+                    try:
+                        msg = json.loads(data.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        continue
+                    if not isinstance(msg, dict):
+                        continue
+
+                    # JSON-RPC 2.0 response to an outbound request
+                    if "id" in msg and ("result" in msg or "error" in msg):
+                        req_id = msg.get("id")
+                        with self._rpc_lock:
+                            waiter = self._pending_rpcs.get(req_id) if isinstance(req_id, int) else None
+                        if waiter is not None:
+                            waiter.put(msg)
+                        continue
+
+                    # Server-pushed notification (`method` + `params`)
+                    method = str(msg.get("method") or "")
+                    params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+                    if method:
+                        with self._event_Cond:
+                            self._inbound_events.append((method, params))
+                            self._event_Cond.notify_all()
+
+                self._drop_socket(sock)
+                self._fail_pending_rpcs()
+                if self._closed.is_set():
+                    break
+                self._emit_internal_status("INITIALIZING")
+
+            if not self.auto_reconnect or self._closed.is_set():
+                break
+
+            if self._closed.wait(timeout=backoff):
+                break
+            try:
+                new_sock = self._open_direct_socket()
+            except Exception:
+                backoff = min(self.reconnect_max_sec, backoff * 2.0)
+                continue
+            now = time.monotonic()
+            with self._send_lock:
+                if self._closed.is_set():
+                    try:
+                        new_sock.close()
+                    except Exception:
+                        pass
+                    break
+                self._sock = new_sock
+                self._last_rx_at = now
+                self._last_ping_at = now
+                self.reconnect_count += 1
+            backoff = self.reconnect_min_sec
 
     def _call_rpc(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         with self._rpc_lock:
@@ -391,9 +495,14 @@ class TunnelTransport:
                 except Exception:
                     pass
                 try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except Exception:
+                    pass
+                try:
                     sock.close()
                 except Exception:
                     pass
+        self._fail_pending_rpcs()
 
 
 class _PrefixedSocket:
@@ -412,6 +521,9 @@ class _PrefixedSocket:
 
     def sendall(self, data: bytes) -> None:
         self._sock.sendall(data)
+
+    def shutdown(self, how: int) -> None:
+        self._sock.shutdown(how)
 
     def close(self) -> None:
         self._sock.close()

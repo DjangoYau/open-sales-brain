@@ -380,8 +380,11 @@ class SalesOrchestrator:
                 continue
             try:
                 dec = fut.result()
-            except Exception:
+            except Exception as exc:
                 self._stats["errors"] += 1
+                self._last_error = f"{type(exc).__name__}: {str(exc)[:180]}"
+                if self._interactive_cli:
+                    print(f"[Open Sales Brain] 处理轮次异常: {self._last_error}", flush=True)
                 continue
             self._submit_decision(turn, dec)
 
@@ -398,6 +401,7 @@ class SalesOrchestrator:
             "inflight_workers": len(self._inflight),
             "catalog_sku_count": len(self.catalog.list_products()),
             "crm_customer_count": len(self.memory.list_customers()),
+            "last_error": getattr(self, "_last_error", ""),
             "stats": dict(self._stats),
         }
         self.cfg.status_path.parent.mkdir(parents=True, exist_ok=True)
@@ -432,6 +436,9 @@ class SalesOrchestrator:
                                     pass
                 except Exception:
                     pass
+            if st_ev.status == "INITIALIZING" and self._last_announced_status == "ONLINE":
+                if self._interactive_cli:
+                    print("[Open Sales Brain] 网关连接中断，正在自动重连...", flush=True)
             if st_ev.status == "ONLINE" and self._last_announced_status != "ONLINE":
                 self._last_qr_sha256 = ""
                 try:
