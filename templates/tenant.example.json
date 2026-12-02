@@ -1,0 +1,34 @@
+{
+  "tenant_id": "flagship-store-01",
+  "store_name": "星耀臻选轻奢馆",
+  "industry": "apparel_and_watch",
+  "human_takeover_pause_sec": 1800,
+  "handoff_auto_pause_urgent": true,
+  "worker_threads": 4,
+  "poll_interval_sec": 0.25,
+  "channel": {
+    "mode": "twin",
+    "gateway_url": "wss://gateway.example.com/v1/stream",
+    "gateway_api_key": ""
+  },
+  "ark": {
+    "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+    "api_key_file": "",
+    "main_model": "doubao-seed-2-1-pro-260915",
+    "fast_model": "deepseek-v4-1-flash-261017",
+    "timeout_sec": 45.0
+  },
+  "voice": {
+    "asr_api_key_file": "",
+    "tts_enabled": false,
+    "tts_api_key_file": "",
+    "tts_group_id": "",
+    "tts_voice_id": ""
+  },
+  "paths": {
+    "runtime_dir": "./runtime",
+    "assets_dir": "./assets",
+    "catalog_path": "./catalog.apparel.json",
+    "persona_path": "./persona.sales.json"
+  }
+}

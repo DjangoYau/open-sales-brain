@@ -1,0 +1,114 @@
+{
+  "store_notes": [
+    "全场顺丰包邮次日达，支持七天无理由退换（服装吊牌完好、腕表未撕膜）。",
+    "老客复购或多件打包可在零售价基础上享受小额专属礼遇，严禁公开突破底价红线。"
+  ],
+  "products": [
+    {
+      "sku_id": "W-SUB-BLK-40",
+      "name": "40mm 黑盘陶瓷圈机械潜水表",
+      "aliases": ["黑盘水鬼", "黑水鬼", "黑盘机械表", "潜水表", "黑盘腕表"],
+      "category": "watch",
+      "retail_price": 2680,
+      "floor_price": 2380,
+      "stock_status": "in_stock",
+      "stock_note": "现货可发，当日18点前下单顺丰发出",
+      "highlights": [
+        "316L精钢蚝式表壳与单向旋转陶瓷外圈",
+        "防刮蓝宝石玻璃镜面+夜光刻度",
+        "全自动机械机芯，走时稳定日误差±5秒内"
+      ],
+      "specs": {
+        "diameter": "40mm",
+        "thickness": "12.5mm",
+        "strap": "316L精钢表带（配微调扣）",
+        "waterproof": "100m日常游泳防水"
+      },
+      "media_files": [
+        "watch_sub_black_01.jpg",
+        "watch_sub_black_detail.jpg"
+      ]
+    },
+    {
+      "sku_id": "W-DJ-ICE-36",
+      "name": "36mm 冰蓝狗牙圈日志机械腕表",
+      "aliases": ["冰蓝日志", "日志表", "狗牙圈", "36女表", "冰蓝盘"],
+      "category": "watch",
+      "retail_price": 2480,
+      "floor_price": 2180,
+      "stock_status": "low_stock",
+      "stock_note": "仅剩2枚现货，先拍先留",
+      "highlights": [
+        "经典三角坑纹表圈配放射纹冰蓝表盘",
+        "五珠链轻盈贴腕，通勤百搭显白",
+        "配全套礼盒与拆表带小工具"
+      ],
+      "specs": {
+        "diameter": "36mm",
+        "strap": "五珠纪念型精钢表带",
+        "waterproof": "50m生活防水"
+      },
+      "media_files": [
+        "watch_dj_iceblue_01.jpg"
+      ]
+    },
+    {
+      "sku_id": "A-SILK-DRESS-09",
+      "name": "重磅19姆米桑蚕丝法式收腰连衣裙",
+      "aliases": ["真丝连衣裙", "法式连衣裙", "桑蚕丝裙", "收腰连衣裙", "茶歇裙"],
+      "category": "apparel",
+      "retail_price": 1280,
+      "floor_price": 1080,
+      "stock_status": "in_stock",
+      "stock_note": "S/M/L/XL 全码现货",
+      "highlights": [
+        "19姆米100%重磅桑蚕丝，垂坠顺滑不透肉",
+        "高腰立体省道剪裁，遮小腹显腿长",
+        "法式V领修饰颈部线条，通勤约会两相宜"
+      ],
+      "specs": {
+        "fabric": "100% 桑蚕丝（内衬透气真丝乔其）",
+        "colors": ["香槟米", "复古墨绿", "经典黑"],
+        "care": "建议干洗或真丝专用洗涤剂轻柔手洗"
+      },
+      "size_chart": [
+        {"size": "S", "height_min": 155, "height_max": 164, "weight_min": 42, "weight_max": 50, "fit_note": "修身贴合，适合娇小身材"},
+        {"size": "M", "height_min": 163, "height_max": 171, "weight_min": 50, "weight_max": 58, "fit_note": "标准合身，腰线恰到好处"},
+        {"size": "L", "height_min": 168, "height_max": 176, "weight_min": 58, "weight_max": 66, "fit_note": "舒适余量，不勒肩不紧绷"},
+        {"size": "XL", "height_min": 170, "height_max": 180, "weight_min": 66, "weight_max": 75, "fit_note": "宽松大气，包容度高"}
+      ],
+      "media_files": [
+        "apparel_silk_dress_01.jpg",
+        "apparel_silk_dress_detail.jpg"
+      ]
+    },
+    {
+      "sku_id": "A-CASH-COAT-18",
+      "name": "双面澳洲美利奴羊毛廓形风衣大衣",
+      "aliases": ["羊毛大衣", "双面呢大衣", "廓形风衣", "驼色大衣"],
+      "category": "apparel",
+      "retail_price": 1980,
+      "floor_price": 1680,
+      "stock_status": "in_stock",
+      "stock_note": "驼色/燕麦灰现货可发",
+      "highlights": [
+        "100% 澳洲精纺美利奴双面羊毛呢，轻盈保暖不压身",
+        "手工双针暗缝工艺，正反双面细腻柔滑",
+        "落肩H型廓形配可拆卸腰带，不挑肩宽"
+      ],
+      "specs": {
+        "fabric": "100% 美利奴羊毛",
+        "colors": ["经典焦糖驼", "燕麦灰"],
+        "length": "中长款过膝（衣长约108-114cm）"
+      },
+      "size_chart": [
+        {"size": "S", "height_min": 155, "height_max": 165, "weight_min": 43, "weight_max": 53, "fit_note": "合身利落，内搭薄针织刚好"},
+        {"size": "M", "height_min": 163, "height_max": 172, "weight_min": 52, "weight_max": 62, "fit_note": "经典廓形，内搭厚毛衣也舒适"},
+        {"size": "L", "height_min": 168, "height_max": 178, "weight_min": 62, "weight_max": 74, "fit_note": "松弛气场范儿，高挑身材优选"}
+      ],
+      "media_files": [
+        "apparel_wool_coat_01.jpg"
+      ]
+    }
+  ]
+}
