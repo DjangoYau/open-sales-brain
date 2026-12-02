@@ -21,6 +21,7 @@ from open_pilot.schema import (
     RejectRedirects,
     validate_decision,
 )
+from open_pilot.transports.tunnel import build_tls_context
 from open_pilot.usage import ArkUsage
 
 DEFAULT_ARK_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
@@ -137,6 +138,7 @@ class ArkEngine:
         self.tenant_id = tenant_id
         self._opener = opener or urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=build_tls_context()),
             RejectRedirects(),
         )
         self._lock = threading.Lock()

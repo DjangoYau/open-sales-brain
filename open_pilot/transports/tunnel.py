@@ -41,6 +41,40 @@ _PROXY_ENV_KEYS = (
 )
 
 
+_SYSTEM_CA_CANDIDATES = (
+    "/etc/ssl/cert.pem",
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+)
+
+
+def build_tls_context(ca_file: Optional[str] = None) -> ssl.SSLContext:
+    """Create a verified TLS 1.2+ SSLContext with macOS/Linux system CA fallback."""
+    if ca_file:
+        ctx = ssl.create_default_context(cafile=ca_file)
+    else:
+        ctx = ssl.create_default_context()
+        if not ctx.get_ca_certs():
+            loaded = False
+            try:
+                import certifi  # type: ignore[import-not-found]
+
+                cpath = certifi.where()
+                if cpath and os.path.isfile(cpath):
+                    ctx.load_verify_locations(cafile=cpath)
+                    loaded = True
+            except Exception:
+                pass
+            if not loaded:
+                for cand in _SYSTEM_CA_CANDIDATES:
+                    if os.path.isfile(cand):
+                        ctx.load_verify_locations(cafile=cand)
+                        break
+    if hasattr(ssl, "TLSVersion"):
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
 class TunnelSecurityError(RuntimeError):
     """Raised on proxy leak attempts, unexpected HTTP redirects, or invalid WS handshakes."""
 
@@ -203,11 +237,7 @@ class TunnelTransport:
         raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 
         if is_tls:
-            ctx = self._custom_ssl
-            if ctx is None:
-                ctx = ssl.create_default_context(cafile=self.ca_file if self.ca_file else None)
-                if hasattr(ssl, "TLSVersion"):
-                    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx = self._custom_ssl or build_tls_context(self.ca_file if self.ca_file else None)
             sock: socket.socket = ctx.wrap_socket(raw_sock, server_hostname=host)
         else:
             sock = raw_sock
