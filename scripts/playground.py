@@ -18,7 +18,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from open_pilot.channel_port import OWNER_BROADCAST_REF
 from open_pilot.config import BrainConfig
-from open_pilot.engine_ark import ArkEngine
+from open_pilot.engine_llm import UniversalLLMEngine
 from open_pilot.orchestrator import SalesOrchestrator
 from open_pilot.transports.twin import DigitalTwinChannel, TwinTransport, VirtualClock
 from scripts.sim_e2e import OfflineSalesStubEngine
@@ -138,10 +138,15 @@ class PlaygroundWorkbench:
             delivery_delay_sec=0.0,
         )
         engine = (
-            ArkEngine(
-                base_url=self.cfg.ark_base_url,
-                main_model=self.cfg.ark_main_model,
-                fast_model=self.cfg.ark_fast_model,
+            UniversalLLMEngine(
+                provider=self.cfg.llm_provider,
+                api_key=self.cfg.llm_api_key or None,
+                api_key_file=(self.cfg.llm_api_key_file or self.cfg.ark_api_key_file) or None,
+                base_url=self.cfg.llm_base_url,
+                main_model=self.cfg.llm_main_model,
+                fast_model=self.cfg.llm_fast_model,
+                proxy_mode=self.cfg.llm_proxy_mode,
+                proxy_url=self.cfg.llm_proxy_url,
                 tenant_id=self.cfg.tenant_id,
             )
             if live_ark
@@ -192,10 +197,11 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Open Sales Brain local tuning playground")
     parser.add_argument("--web", action="store_true", help="Start local split-screen browser playground")
     parser.add_argument("--port", type=int, default=8899, help="Local HTTP port for --web (default: 8899)")
-    parser.add_argument("--live-ark", action="store_true", help="Use real Volcengine Ark API key")
+    parser.add_argument("--live", action="store_true", help="Use real configured LLM API key")
+    parser.add_argument("--live-ark", action="store_true", help="Alias for --live")
     args = parser.parse_args(argv)
 
-    wb = PlaygroundWorkbench(live_ark=args.live_ark)
+    wb = PlaygroundWorkbench(live_ark=bool(args.live or args.live_ark))
     try:
         if args.web:
             class _Handler(http.server.BaseHTTPRequestHandler):

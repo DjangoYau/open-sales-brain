@@ -14,14 +14,8 @@ _PHASES = frozenset({
     "initial", "tool_round", "reasoning_retry", "validation_retry",
     "stall_retry", "classify", "other",
 })
-_MODEL_NAME = re.compile(
-    r"(?:doubao-seed-[0-9]{1,2}(?:[.-][0-9]{1,2}){0,2}"
-    r"-(?:pro|lite|mini|flash|vision|thinking|turbo|character)"
-    r"|deepseek-(?:r1|v[0-9]{1,2}(?:[.-][0-9]{1,2}){0,2})"
-    r"(?:-(?:flash|pro|reasoner|thinking))?(?:-(?:ga|economy))?"
-    r"|kimi-k[0-9]{1,2}(?:[.-][0-9]{1,2}){0,2}(?:-(?:pro|flash|thinking|vision))?"
-    r"|glm-[0-9]{1,2}(?:[.-][0-9]{1,2}){0,2}(?:-(?:pro|flash|air))?)(?:-[0-9]{6,8})?"
-)
+_MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{1,95}$")
+_SECRET_LIKE_MODEL_RE = re.compile(r"^(?:sk-|AIza|ark-|xai-|Bearer\s)", re.IGNORECASE)
 _COUNTERS = (
     "http_requests", "metered_requests", "input_tokens", "output_tokens", "thought_tokens",
     "cached_tokens", "cache_reported_requests", "cache_reported_input_tokens", "cache_hit_requests",
@@ -56,7 +50,11 @@ def normalize_usage(usage: Any) -> Dict[str, int]:
 
 
 def _model_allowed(value: Any) -> bool:
-    return isinstance(value, str) and (value == "other" or _MODEL_NAME.fullmatch(value) is not None)
+    return (
+        isinstance(value, str)
+        and (value == "other" or _MODEL_NAME.fullmatch(value) is not None)
+        and _SECRET_LIKE_MODEL_RE.search(value) is None
+    )
 
 
 def _category_allowed(value: Any) -> bool:

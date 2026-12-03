@@ -18,7 +18,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from open_pilot.channel_port import OWNER_BROADCAST_REF
 from open_pilot.config import BrainConfig
-from open_pilot.engine_ark import ArkEngine
+from open_pilot.engine_llm import UniversalLLMEngine
 from open_pilot.orchestrator import SalesOrchestrator
 from open_pilot.transports.twin import DigitalTwinChannel, TwinTransport, VirtualClock
 
@@ -176,10 +176,15 @@ def run_six_scenarios(*, live_ark: bool = False) -> Tuple[bool, List[ScenarioRes
         )
         transport = TwinTransport(twin=twin)
         engine = (
-            ArkEngine(
-                base_url=cfg.ark_base_url,
-                main_model=cfg.ark_main_model,
-                fast_model=cfg.ark_fast_model,
+            UniversalLLMEngine(
+                provider=cfg.llm_provider,
+                api_key=cfg.llm_api_key or None,
+                api_key_file=(cfg.llm_api_key_file or cfg.ark_api_key_file) or None,
+                base_url=cfg.llm_base_url,
+                main_model=cfg.llm_main_model,
+                fast_model=cfg.llm_fast_model,
+                proxy_mode=cfg.llm_proxy_mode,
+                proxy_url=cfg.llm_proxy_url,
                 usage_file=cfg.usage_path,
                 tenant_id=cfg.tenant_id,
             )
@@ -305,13 +310,15 @@ def run_six_scenarios(*, live_ark: bool = False) -> Tuple[bool, List[ScenarioRes
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Open Sales Brain 6-scenario E2E digital twin benchmark")
     parser.add_argument("--offline", action="store_true", default=True, help="Run 0-token offline deterministic judge (default)")
-    parser.add_argument("--live-ark", action="store_true", help="Run against real Volcengine Ark API")
+    parser.add_argument("--live", action="store_true", help="Run against any configured live LLM API key")
+    parser.add_argument("--live-ark", action="store_true", help="Alias for --live")
     args = parser.parse_args(argv)
 
+    use_live = bool(args.live or args.live_ark)
     t0 = time.monotonic()
-    all_ok, results = run_six_scenarios(live_ark=args.live_ark)
+    all_ok, results = run_six_scenarios(live_ark=use_live)
     elapsed_ms = (time.monotonic() - t0) * 1000.0
-    mode = "LIVE-ARK" if args.live_ark else "OFFLINE-0TOKEN"
+    mode = "LIVE-LLM" if use_live else "OFFLINE-0TOKEN"
     print(f"=== Open Sales Brain Digital Twin E2E ({mode}, {elapsed_ms:.1f}ms) ===")
     for r in results:
         tag = "PASS" if r.passed else "FAIL"

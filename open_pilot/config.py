@@ -1,4 +1,4 @@
-"""Runtime & model configuration for Open Sales Brain (`twin` or `tunnel` transport mode)."""
+"""Runtime & multi-provider LLM configuration for Open Sales Brain (`twin` or `tunnel` mode)."""
 from __future__ import annotations
 
 import json
@@ -8,9 +8,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict
 
+from open_pilot.engine_llm import DEFAULT_ARK_BASE_URL, DEFAULT_ARK_FAST_MODEL, DEFAULT_ARK_MAIN_MODEL, resolve_llm_endpoint
+
 _TENANT_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 _CHANNEL_MODES = frozenset({"twin", "tunnel"})
-_DEFAULT_ARK_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
+_PROXY_MODES = frozenset({"auto", "direct", "system"})
 
 
 class BrainConfigError(ValueError):
@@ -56,13 +58,27 @@ class BrainConfig:
     worker_threads: int = 4
     poll_interval_sec: float = 0.25
 
-    # China-direct LLM & voice providers
-    ark_base_url: str = _DEFAULT_ARK_BASE_URL
+    # Universal multi-provider LLM settings (`provider="auto"` detects from env/key/url)
+    llm_provider: str = "auto"
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_api_key_file: str = ""
+    llm_main_model: str = ""
+    llm_fast_model: str = ""
+    llm_thinking: str = "disabled"
+    llm_proxy_mode: str = "auto"
+    llm_proxy_url: str = ""
+    llm_timeout_sec: float = 45.0
+
+    # Backwards-compatible legacy `ark_*` fields
+    ark_base_url: str = DEFAULT_ARK_BASE_URL
     ark_api_key_file: str = ""
-    ark_main_model: str = "doubao-seed-2-1-pro-260915"
-    ark_fast_model: str = "deepseek-v4-1-flash-261017"
+    ark_main_model: str = DEFAULT_ARK_MAIN_MODEL
+    ark_fast_model: str = DEFAULT_ARK_FAST_MODEL
     ark_thinking: str = "disabled"
     ark_timeout_sec: float = 45.0
+
+    # Optional domestic voice providers
     asr_api_key_file: str = ""
     tts_enabled: bool = False
     tts_api_key_file: str = ""
@@ -92,6 +108,27 @@ class BrainConfig:
     def status_path(self) -> Path:
         return self.runtime_dir / "status.json"
 
+    def resolve_llm_summary(self) -> Dict[str, Any]:
+        ep = resolve_llm_endpoint(
+            provider=self.llm_provider,
+            api_key=self.llm_api_key or None,
+            api_key_file=(self.llm_api_key_file or self.ark_api_key_file) or None,
+            base_url=self.llm_base_url,
+            main_model=self.llm_main_model,
+            proxy_mode=self.llm_proxy_mode,
+            proxy_url=self.llm_proxy_url,
+            require_key=False,
+        )
+        return {
+            "provider": ep.provider,
+            "protocol": ep.protocol,
+            "base_url": ep.base_url,
+            "model": ep.main_model,
+            "key_configured": bool(ep.api_key),
+            "key_source": ep.key_source,
+            "proxy_route": ep.proxy_route,
+        }
+
     def safe_asset_path(self, relative_path: str) -> Path:
         """Resolve a product media path strictly inside `assets_dir` (blocks path traversal)."""
         if not isinstance(relative_path, str) or not relative_path.strip():
@@ -108,6 +145,7 @@ class BrainConfig:
         return candidate
 
     def redacted_summary(self) -> Dict[str, Any]:
+        llm_info = self.resolve_llm_summary()
         return {
             "tenant_id": self.tenant_id,
             "store_name": self.store_name,
@@ -116,8 +154,9 @@ class BrainConfig:
             "gateway_url": self.gateway_url if self.channel_mode == "tunnel" else "",
             "gateway_key_configured": bool(self.gateway_api_key),
             "human_takeover_pause_sec": self.human_takeover_pause_sec,
-            "ark_main_model": self.ark_main_model,
-            "ark_fast_model": self.ark_fast_model,
+            "llm": llm_info,
+            "ark_main_model": llm_info["model"],
+            "ark_fast_model": self.llm_fast_model or self.ark_fast_model,
             "tts_enabled": self.tts_enabled,
         }
 
@@ -136,8 +175,12 @@ def validate_brain_config(cfg: BrainConfig) -> BrainConfig:
             raise BrainConfigError("tunnel mode requires gateway_api_key")
     if cfg.human_takeover_pause_sec < 60:
         raise BrainConfigError("human_takeover_pause_sec must be >= 60")
-    if not cfg.ark_base_url.startswith("https://"):
-        raise BrainConfigError("ark_base_url must use https://")
+    if cfg.llm_base_url and not cfg.llm_base_url.startswith(("https://", "http://")):
+        raise BrainConfigError("llm.base_url must start with https:// or http://")
+    if cfg.ark_base_url and not cfg.ark_base_url.startswith(("https://", "http://")):
+        raise BrainConfigError("ark_base_url must start with https:// or http://")
+    if cfg.llm_proxy_mode not in _PROXY_MODES:
+        raise BrainConfigError(f"unsupported llm.proxy_mode: {cfg.llm_proxy_mode!r}")
     return cfg
 
 
@@ -154,6 +197,7 @@ def load_brain_config(config_path: str | Path) -> BrainConfig:
 
     base_dir = path.parent
     ch_block = raw.get("channel") if isinstance(raw.get("channel"), dict) else {}
+    llm_block = raw.get("llm") if isinstance(raw.get("llm"), dict) else {}
     ark_block = raw.get("ark") if isinstance(raw.get("ark"), dict) else {}
     voice_block = raw.get("voice") if isinstance(raw.get("voice"), dict) else {}
     paths_block = raw.get("paths") if isinstance(raw.get("paths"), dict) else {}
@@ -168,6 +212,51 @@ def load_brain_config(config_path: str | Path) -> BrainConfig:
     gw_url = str(_pick(ch_block, "gateway_url", "gateway_url", os.environ.get("GATEWAY_URL", "")) or "").strip()
     gw_key = str(_pick(ch_block, "gateway_api_key", "gateway_api_key", os.environ.get("GATEWAY_API_KEY", "")) or "").strip()
 
+    # Merge `llm` block with backwards-compatible fallback to `ark` block
+    has_llm_block = bool(llm_block) or any(k.startswith("llm_") for k in raw)
+    raw_provider = str(_pick(llm_block, "provider", "llm_provider", "auto") or "auto").strip().lower()
+    raw_api_key = str(
+        _pick(llm_block, "api_key", "llm_api_key", _pick(ark_block, "api_key", "ark_api_key", "")) or ""
+    ).strip()
+    raw_key_file = _optional_path(
+        base_dir,
+        _pick(llm_block, "api_key_file", "llm_api_key_file", _pick(ark_block, "api_key_file", "ark_api_key_file", "")),
+    )
+
+    if has_llm_block:
+        llm_base_url = str(_pick(llm_block, "base_url", "llm_base_url", "") or "").strip().rstrip("/")
+        llm_main_model = str(
+            _pick(llm_block, "model", "llm_model", _pick(llm_block, "main_model", "llm_main_model", "")) or ""
+        ).strip()
+        llm_fast_model = str(_pick(llm_block, "fast_model", "llm_fast_model", "") or "").strip()
+        llm_thinking = str(_pick(llm_block, "thinking", "llm_thinking", "disabled") or "disabled").strip().lower()
+        llm_timeout = float(_pick(llm_block, "timeout_sec", "llm_timeout_sec", 45.0))
+    else:
+        ark_url_val = str(_pick(ark_block, "base_url", "ark_base_url", "") or "").strip().rstrip("/")
+        ark_model_val = str(_pick(ark_block, "main_model", "ark_main_model", "") or "").strip()
+        ark_fast_val = str(_pick(ark_block, "fast_model", "ark_fast_model", "") or "").strip()
+        ark_has_own_key = bool(
+            raw_api_key
+            or raw_key_file
+            or os.environ.get("ARK_API_KEY", "").strip()
+            or os.environ.get("VOLCENGINE_API_KEY", "").strip()
+        )
+        # If config only carries untouched template defaults for `ark` and no Ark key is present,
+        # keep `llm_base_url` / `llm_main_model` empty so any non-Ark API key auto-detects cleanly!
+        is_untouched_ark_template = (
+            ark_url_val in ("", DEFAULT_ARK_BASE_URL)
+            and ark_model_val in ("", DEFAULT_ARK_MAIN_MODEL)
+            and not ark_has_own_key
+        )
+        llm_base_url = "" if is_untouched_ark_template else ark_url_val
+        llm_main_model = "" if is_untouched_ark_template else ark_model_val
+        llm_fast_model = "" if is_untouched_ark_template else ark_fast_val
+        llm_thinking = str(_pick(ark_block, "thinking", "ark_thinking", "disabled") or "disabled").strip().lower()
+        llm_timeout = float(_pick(ark_block, "timeout_sec", "ark_timeout_sec", 45.0))
+
+    llm_proxy_mode = str(_pick(llm_block, "proxy_mode", "llm_proxy_mode", "auto") or "auto").strip().lower()
+    llm_proxy_url = str(_pick(llm_block, "proxy_url", "llm_proxy_url", "") or "").strip()
+
     cfg = BrainConfig(
         tenant_id=str(raw.get("tenant_id") or "").strip(),
         store_name=str(raw.get("store_name") or "").strip(),
@@ -180,12 +269,22 @@ def load_brain_config(config_path: str | Path) -> BrainConfig:
         handoff_auto_pause_urgent=bool(raw.get("handoff_auto_pause_urgent", True)),
         worker_threads=max(1, int(raw.get("worker_threads", 4))),
         poll_interval_sec=max(0.02, float(raw.get("poll_interval_sec", 0.25))),
-        ark_base_url=str(_pick(ark_block, "base_url", "ark_base_url", _DEFAULT_ARK_BASE_URL)).rstrip("/"),
-        ark_api_key_file=_optional_path(base_dir, _pick(ark_block, "api_key_file", "ark_api_key_file", "")),
-        ark_main_model=str(_pick(ark_block, "main_model", "ark_main_model", "doubao-seed-2-1-pro-260915")).strip(),
-        ark_fast_model=str(_pick(ark_block, "fast_model", "ark_fast_model", "deepseek-v4-1-flash-261017")).strip(),
-        ark_thinking=str(_pick(ark_block, "thinking", "ark_thinking", "disabled")).strip().lower(),
-        ark_timeout_sec=float(_pick(ark_block, "timeout_sec", "ark_timeout_sec", 45.0)),
+        llm_provider=raw_provider,
+        llm_base_url=llm_base_url,
+        llm_api_key=raw_api_key,
+        llm_api_key_file=raw_key_file,
+        llm_main_model=llm_main_model,
+        llm_fast_model=llm_fast_model,
+        llm_thinking=llm_thinking,
+        llm_proxy_mode=llm_proxy_mode,
+        llm_proxy_url=llm_proxy_url,
+        llm_timeout_sec=llm_timeout,
+        ark_base_url=llm_base_url or DEFAULT_ARK_BASE_URL,
+        ark_api_key_file=raw_key_file,
+        ark_main_model=llm_main_model or DEFAULT_ARK_MAIN_MODEL,
+        ark_fast_model=llm_fast_model or DEFAULT_ARK_FAST_MODEL,
+        ark_thinking=llm_thinking,
+        ark_timeout_sec=llm_timeout,
         asr_api_key_file=_optional_path(base_dir, _pick(voice_block, "asr_api_key_file", "asr_api_key_file", "")),
         tts_enabled=bool(_pick(voice_block, "tts_enabled", "tts_enabled", False)),
         tts_api_key_file=_optional_path(base_dir, _pick(voice_block, "tts_api_key_file", "tts_api_key_file", "")),

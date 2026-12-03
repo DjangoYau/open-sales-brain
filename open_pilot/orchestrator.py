@@ -33,7 +33,7 @@ from open_pilot.channel_port import (
     TurnReadyEvent,
 )
 from open_pilot.config import BrainConfig, load_brain_config
-from open_pilot.engine_ark import ArkEngine, LLMProvider
+from open_pilot.engine_llm import LLMProvider, UniversalLLMEngine
 from open_pilot.media import extract_video_keyframes, sniff_image_mime
 from open_pilot.memory import (
     CrmMemoryStore,
@@ -76,13 +76,17 @@ class SalesOrchestrator:
         self.persona = load_persona(cfg.persona_path)
         self.tool_registry = tool_registry if tool_registry is not None else GLOBAL_TOOL_REGISTRY
         self.voice = VoiceBridge(cfg, asr_callable=asr_callable)
-        self.engine: LLMProvider = engine if engine is not None else ArkEngine(
-            api_key_file=cfg.ark_api_key_file or None,
-            base_url=cfg.ark_base_url,
-            main_model=cfg.ark_main_model,
-            fast_model=cfg.ark_fast_model,
-            thinking_mode=cfg.ark_thinking,
-            timeout=cfg.ark_timeout_sec,
+        self.engine: LLMProvider = engine if engine is not None else UniversalLLMEngine(
+            provider=cfg.llm_provider,
+            api_key=cfg.llm_api_key or None,
+            api_key_file=(cfg.llm_api_key_file or cfg.ark_api_key_file) or None,
+            base_url=cfg.llm_base_url or (cfg.ark_base_url if cfg.ark_base_url != "https://ark.cn-beijing.volces.com/api/v3" else ""),
+            main_model=cfg.llm_main_model or (cfg.ark_main_model if cfg.ark_main_model != "doubao-seed-2-1-pro-260915" else ""),
+            fast_model=cfg.llm_fast_model or cfg.ark_fast_model,
+            thinking_mode=cfg.llm_thinking or cfg.ark_thinking,
+            proxy_mode=cfg.llm_proxy_mode,
+            proxy_url=cfg.llm_proxy_url,
+            timeout=cfg.llm_timeout_sec,
             usage_file=cfg.usage_path,
             tenant_id=cfg.tenant_id,
         )
@@ -529,6 +533,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     cfg = load_brain_config(args.config)
+    llm_info = cfg.resolve_llm_summary()
+    print(
+        f"[Open Sales Brain] 门店={cfg.store_name} | 模型={llm_info['provider']}/{llm_info['model']} "
+        f"({llm_info['protocol']}, 路由={llm_info['proxy_route']}, 密钥={llm_info['key_source']})",
+        flush=True,
+    )
+    if not llm_info["key_configured"]:
+        print(
+            "[Open Sales Brain] 警告: 尚未检测到任何大模型 API Key！请设置环境变量 "
+            "(LLM_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY / DEEPSEEK_API_KEY / ARK_API_KEY) "
+            "或在配置文件 `llm.api_key` 中填写。",
+            flush=True,
+        )
     gw = build_default_gateway(cfg)
     orch = SalesOrchestrator(cfg, gw)
     orch._interactive_cli = True
